@@ -1,8 +1,10 @@
 use byte::BytesExt;
 
+use crate::aps::apsde::ApsdeSapIndication;
 use crate::aps::frame::command::Command;
 use crate::aps::frame::frame_control::FrameType;
 use crate::aps::frame::header::Header;
+use crate::aps::security::ApsmeIndication;
 
 pub mod command;
 pub mod frame_control;
@@ -51,4 +53,11 @@ pub struct DataFrame<'a> {
 pub struct CommandFrame {
     pub header: Header,
     pub command: Command,
+}
+
+#[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum ApsEvent<'a> {
+    Data(ApsdeSapIndication<'a>),
+    Management(ApsmeIndication)
 }

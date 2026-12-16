@@ -25,6 +25,17 @@ use crate::aps::frame::command::TransportKeyType;
 use crate::aps::frame::command::UpdateDevice;
 use crate::aps::frame::command::VerifyKey;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum ApsmeIndication {
+    TransportKey(ApsmeTransportKeyIndication),
+    UpdateDevice(ApsmeUpdateDeviceIndication),
+    RemoveDevice(ApsmeRemoveDeviceIndication),
+    RequestKey(ApsmeRemoveDeviceIndication),
+    SwitchKey(ApsmeSwitchKeyIndication),
+    VerifiedKey(ApsmeVerifyKeyIndication)
+}
+
 /// 4.4.2.1 - APSME-TRANSPORT-KEY.request
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
