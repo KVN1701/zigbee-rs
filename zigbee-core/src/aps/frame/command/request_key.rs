@@ -16,3 +16,23 @@ impl_byte! {
         Reserved(u8),
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[repr(u8)]
+pub enum RequestKeyType {
+    ApplicationLinkKey = 0x02,
+    TrustCenterLinkKey = 0x04,
+    Reserved(u8)
+}
+
+impl RequestKey {
+    pub fn key_type(&self) -> RequestKeyType {
+        match self {
+            RequestKey::ApplicationLinkKey(_) => RequestKeyType::ApplicationLinkKey,
+            RequestKey::TrustCenterLinkKey => RequestKeyType::TrustCenterLinkKey,
+            RequestKey::Reserved(value) => RequestKeyType::Reserved(*value),
+        }
+    }
+}
+

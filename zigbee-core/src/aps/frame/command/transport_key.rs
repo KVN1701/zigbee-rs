@@ -21,6 +21,18 @@ impl_byte! {
     }
 }
 
+impl TransportKey {
+    pub fn key_type(&self) -> TransportKeyType {
+        match self {
+            TransportKey::StandardNetworkKey(_) => TransportKeyType::StandardNetworkKey,
+            TransportKey::ApplicationLinkKey(_) => TransportKeyType::ApplicationLinkKey,
+            TransportKey::TrustCenterLinkKey(_) => TransportKeyType::TrustCenterLinkKey,
+            TransportKey::Reserved(value) => TransportKeyType::Reserved(*value),
+        }
+    }
+}
+
+
 impl_byte! {
     /// Figure 4-8
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +66,15 @@ impl_byte! {
         #[ctx = ()]
         pub initiator_flag: bool,
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TransportKeyType {
+    StandardNetworkKey = 0x01,
+    ApplicationLinkKey = 0x03,
+    TrustCenterLinkKey = 0x04,
+    Reserved(u8),
 }
 
 #[cfg(test)]
