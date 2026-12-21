@@ -360,8 +360,10 @@ impl Apsme {
             };
             let src_ieee = nlme.neighbor_ieee_address(ShortAddress(src_short));
         
-            self.handle_aps_command(aib::get_ref(), nlme.nib(), &command, src_ieee.as_ref(), from_trust_center);
-            return Ok(None);
+            match self.handle_aps_command(aib::get_ref(), nlme.nib(), &command, src_ieee.as_ref(), from_trust_center) {
+                Some(indication) => return Ok(Some(ApsIndication::Management(indication))),
+                None => return Ok(None),
+            }
         }
 
         if header.frame_control.frame_type() != FrameType::Data {
