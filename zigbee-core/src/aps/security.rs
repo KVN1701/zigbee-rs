@@ -15,6 +15,7 @@ use zigbee_types::ByteArray;
 use zigbee_types::IeeeAddress;
 use zigbee_types::ShortAddress;
 
+use crate::aps::frame::command::ConfirmKey;
 use crate::aps::frame::command::DeviceStatus;
 use crate::aps::frame::command::RemoveDevice;
 use crate::aps::frame::command::RequestKey;
@@ -33,7 +34,8 @@ pub enum ApsmeIndication {
     RemoveDevice(ApsmeRemoveDeviceIndication),
     RequestKey(ApsmeRemoveDeviceIndication),
     SwitchKey(ApsmeSwitchKeyIndication),
-    VerifiedKey(ApsmeVerifyKeyIndication)
+    VerifiedKey(ApsmeVerifyKeyIndication),
+    ConfirmKey(ApsmeConfirmKeyIndication)
 }
 
 /// 4.4.2.1 - APSME-TRANSPORT-KEY.request
@@ -77,8 +79,13 @@ pub struct ApsmeUpdateDeviceRequest {
 }
 
 impl ApsmeUpdateDeviceRequest {
-    pub fn new(update: &UpdateDevice) -> Self {
-        todo!()
+    pub fn new(update: &UpdateDevice, destination_address: &IeeeAddress) -> Self {
+        Self { 
+            destination_address: *destination_address,
+            device_address: update.device_address,
+            status: update.device_status,
+            device_short_address: update.device_short_address
+        }
     }
 }
 
@@ -94,7 +101,12 @@ pub struct ApsmeUpdateDeviceIndication {
 
 impl ApsmeUpdateDeviceIndication {
     pub fn new(update: &UpdateDevice, src_ieee: &IeeeAddress) -> Self {
-        todo!()
+        Self { 
+            src_address: *src_ieee,
+            device_address: update.device_address,
+            status: update.device_status,
+            device_short_address: update.device_short_address
+        }
     }
 }
 
@@ -165,8 +177,11 @@ pub struct ApsmeSwitchKeyRequest {
 }
 
 impl ApsmeSwitchKeyRequest {
-    pub fn new(switch: &SwitchKey) -> Self {
-        todo!()
+    pub fn new(switch: &SwitchKey, destination_address: &IeeeAddress) -> Self {
+        Self {
+            destination_address: *destination_address,
+            key_seq_number: switch.sequence_number
+        }
     }
 }
 
@@ -180,7 +195,10 @@ pub struct ApsmeSwitchKeyIndication {
 
 impl ApsmeSwitchKeyIndication {
     pub fn new(switch: &SwitchKey, src_ieee: &IeeeAddress) -> Self {
-        todo!()
+        Self {
+            src_address: *src_ieee,
+            key_seq_number: switch.sequence_number,
+        }
     }
 }
 
@@ -210,5 +228,43 @@ pub struct ApsmeVerifyKeyIndication {
 impl ApsmeVerifyKeyIndication {
     pub fn new(verify: &VerifyKey, src_ieee: &IeeeAddress, initiator_hash_value: ByteArray<16>) -> Self {
         todo!()
+    }
+}
+
+/// 4.4.8.1 - APSME-CONFIRM-KEY.request
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct ApsmeConfirmKeyRequest {
+    pub destination_address: IeeeAddress,
+    pub status: u8,
+    pub key_type: u8,
+}
+
+impl ApsmeConfirmKeyRequest {
+    pub fn new(confirm: &ConfirmKey) -> Self {
+        Self { 
+            destination_address: confirm.destination_address,
+            status: confirm.status,
+            key_type: confirm.key_type
+        }
+    }
+}
+
+/// 4.4.8.2 - APSME-CONFIRM-KEY.indication
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct ApsmeConfirmKeyIndication {
+    pub src_address: IeeeAddress,
+    pub status: u8,
+    pub key_type: u8,
+}
+
+impl ApsmeConfirmKeyIndication {
+    pub fn new(confirm: &ConfirmKey, src_ieee: &IeeeAddress) -> Self {
+        Self { 
+            src_address: *src_ieee,
+            status: confirm.status,
+            key_type: confirm.key_type
+        }
     }
 }

@@ -335,23 +335,32 @@ impl Apsme {
                 }
             } else {
                 let command: Command = aps_bytes[hdr_len..].read_with(&mut 0, ())?;
-                // 4.4.1.1 protects every APS command except the broadcast
-                // Switch-Key (4.4.6.1.3), so only that one is honored in the
-                // clear: any other carries no proof of origin, its addresses
-                // being plaintext the sender chose
-                if !matches!(command, Command::SwitchKey(_) | Command::UpdateDevice(_)) {
-                    defmt_or_log::warn!("[APS] rx unsecured APS command (ignored)");
-                    return Ok(None);
+                // Table 4-6 shows every APS command that should be accepted without 
+                // any APS encryption provided
+                match command {
+                    Command::SwitchKey(_) => command,
+                    Command::UpdateDevice(update) => {
+                        let global = aib::get_ref()
+                            .device_key_pair_set()
+                            .iter()
+                            .any(|descriptor | 
+                                descriptor.device_address == update.device_address && matches!(descriptor.link_key_type, LinkKeyType::GlobalLinkKey));
+
+                        if !global {
+                            // Table 4-6: Only accept unsecured if Global Trust CenterLink Key is set
+                            return Ok(None);
+                        }
+                        command
+                    }
+                    _ => {
+                        defmt_or_log::warn!("[APS] rx unsecured APS command (ignored)");
+                        return Ok(None);
+                    }
                 }
-                command
             };
-            let Some(src_ieee) = nlme.neighbor_ieee_address(ShortAddress(src_short))
-            else {
-                defmt_or_log::warn!("[APS] IEEE could not be parsed"); // TODO: check how to handle this event
-                return Ok(None)
-            };
+            let src_ieee = nlme.neighbor_ieee_address(ShortAddress(src_short));
         
-            self.handle_aps_command(aib::get_ref(), nlme.nib(), &command, &src_ieee, secured, from_trust_center);
+            self.handle_aps_command(aib::get_ref(), nlme.nib(), &command, src_ieee.as_ref(), from_trust_center);
             return Ok(None);
         }
 
@@ -434,8 +443,7 @@ impl Apsme {
         aib: &Aib,
         nib: &Nib,
         command: &Command,
-        src_ieee: &IeeeAddress,
-        secured: bool,
+        src_ieee: Option<&IeeeAddress>,
         from_trust_center: bool
     ) -> Option<ApsmeIndication>{
         let exchange_active = self.tc_exchange_active.load(Ordering::Acquire);
@@ -464,6 +472,9 @@ impl Apsme {
                     self.mark_tc_link_key_verified(aib);
                 }
                 self.tc_key_verified.signal(confirm.status);
+                let Some(src_ieee) = src_ieee else {
+                    return None;
+                };
                 Some(ApsmeIndication::ConfirmKey(ApsmeConfirmKeyIndication::new(confirm, src_ieee)))
             }
             // key transport (4.4.3): only the Trust Center may rotate the
@@ -478,6 +489,11 @@ impl Apsme {
                     descriptor.sequence_number
                 );
                 install_alternate_network_key(nib, descriptor);
+
+                let Some(src_ieee) = src_ieee else {
+                    return None;
+                };
+
                 Some(
                     ApsmeIndication::TransportKey(
                         ApsmeTransportKeyIndication::new(
@@ -494,6 +510,11 @@ impl Apsme {
             }
             Command::SwitchKey(switch) => {
                 switch_network_key(nib, switch.sequence_number);
+
+                let Some(src_ieee) = src_ieee else {
+                    return None;
+                };
+
                 Some(ApsmeIndication::SwitchKey(ApsmeSwitchKeyIndication::new(switch, src_ieee)))
             },
             Command::TransportKey(_) => {
@@ -515,23 +536,17 @@ impl Apsme {
                 None
             },
             Command::UpdateDevice(update) => {
-                if !secured {
-                    let global = aib
-                    .device_key_pair_set()
-                    .iter()
-                    .any(|descriptor | 
-                        descriptor.device_address == update.device_address && matches!(descriptor.link_key_type, LinkKeyType::GlobalLinkKey));
-
-                    if !global {
-                        // Table 4-6 Only accept unsecured if Global Trust CenterLink Key is set
-                        return None;
-                    }
-                }
+                let Some(src_ieee) = src_ieee else {
+                    return None;
+                };
                 
                 // 4.4.3.2.2 - Issue an APSME-UPDATE-DEVICE.indication
                 Some(ApsmeIndication::UpdateDevice(ApsmeUpdateDeviceIndication::new(update, src_ieee)))
             },
             Command::RemoveDevice(remove) => {
+                let Some(src_ieee) = src_ieee else {
+                    return None;
+                };
                 // 4.4.4.2.2 - Issue an APSME-REMOVE-DEVICE.indication
                 Some(ApsmeIndication::RemoveDevice(ApsmeRemoveDeviceIndication::new(remove, src_ieee)))
             }
@@ -1145,7 +1160,7 @@ mod tests {
     // the NIB is only touched by the network-key commands, so the link-key
     // cases hand in a throwaway one
     fn handle(apsme: &Apsme, aib: &Aib, command: &Command) {
-        apsme.handle_aps_command(aib, &Nib::new(), command, true);
+        apsme.handle_aps_command(aib, &Nib::new(), command, None, true);
     }
 
     #[test]
@@ -1312,7 +1327,7 @@ mod tests {
         let aib = setup_aib();
         let nib = nib_with_active_key();
 
-        apsme.handle_aps_command(&aib, &nib, &network_key(4, NEW_KEY, TC_IEEE), true);
+        apsme.handle_aps_command(&aib, &nib, &network_key(4, NEW_KEY, TC_IEEE), None, true);
 
         // the active key is untouched, the new one is stored alongside it
         assert_eq!(nib.active_key_seq_number(), 3);
@@ -1328,13 +1343,14 @@ mod tests {
             &aib,
             &nib,
             &Command::SwitchKey(SwitchKey { sequence_number: 4 }),
+            None,
             true,
         );
         assert_eq!(nib.active_key_seq_number(), 4);
 
         // the next rotation overwrites the now-alternate key, not the active
         // one
-        apsme.handle_aps_command(&aib, &nib, &network_key(5, [0xbb; 16], TC_IEEE), true);
+        apsme.handle_aps_command(&aib, &nib, &network_key(5, [0xbb; 16], TC_IEEE), None, true);
         let set = nib.security_material_set();
         assert_eq!(set.len(), 2);
         assert_eq!(set[0].key_seq_number, 5);
@@ -1366,7 +1382,8 @@ mod tests {
                 &aib,
                 &nib,
                 &network_key(key_seq_number, [key_seq_number; 16], TC_IEEE),
-                true,
+                None,
+                true
             );
             apsme.handle_aps_command(
                 &aib,
@@ -1374,7 +1391,8 @@ mod tests {
                 &Command::SwitchKey(SwitchKey {
                     sequence_number: key_seq_number,
                 }),
-                true,
+                None,
+                true
             );
         }
 
@@ -1410,11 +1428,11 @@ mod tests {
         ));
 
         // the same key again must not reopen the frames recorded under it
-        apsme.handle_aps_command(&aib, &nib, &network_key(3, [0xaa; 16], TC_IEEE), true);
+        apsme.handle_aps_command(&aib, &nib, &network_key(3, [0xaa; 16], TC_IEEE), None, true);
         assert_eq!(nib.incoming_frame_counters().len(), 1);
 
         // a different key under the same sequence number starts over
-        apsme.handle_aps_command(&aib, &nib, &network_key(3, [0xcc; 16], TC_IEEE), true);
+        apsme.handle_aps_command(&aib, &nib, &network_key(3, [0xcc; 16], TC_IEEE), None, true);
         assert!(nib.incoming_frame_counters().is_empty());
     }
 
@@ -1429,16 +1447,18 @@ mod tests {
             &aib,
             &nib,
             &network_key(4, NEW_KEY, IeeeAddress(0x99)),
+            None,
             true,
         );
         assert_eq!(nib.security_material_set().len(), 1);
 
-        apsme.handle_aps_command(&aib, &nib, &network_key(4, NEW_KEY, TC_IEEE), true);
+        apsme.handle_aps_command(&aib, &nib, &network_key(4, NEW_KEY, TC_IEEE), None, true);
         // a switch from a device that is not the Trust Center
         apsme.handle_aps_command(
             &aib,
             &nib,
             &Command::SwitchKey(SwitchKey { sequence_number: 4 }),
+            None,
             false,
         );
         assert_eq!(nib.active_key_seq_number(), 3);
@@ -1448,6 +1468,7 @@ mod tests {
             &aib,
             &nib,
             &Command::SwitchKey(SwitchKey { sequence_number: 9 }),
+            None,
             true,
         );
         assert_eq!(nib.active_key_seq_number(), 3);

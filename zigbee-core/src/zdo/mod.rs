@@ -7,6 +7,7 @@ use byte::TryWrite;
 
 use config::Config;
 use embedded_hal_async::delay::DelayNs;
+use embedded_hal_async::i2c::NoAcknowledgeSource::Data;
 use zigbee_mac::mlme::Mlme;
 use zigbee_types::IeeeAddress;
 use zigbee_types::ShortAddress;
@@ -32,6 +33,7 @@ use crate::aps::apsde::ApsdeSapConfirmStatus;
 use crate::aps::apsde::ApsdeSapIndication;
 use crate::aps::apsde::ApsdeSapRequest;
 use crate::aps::apsme::Apsme;
+use crate::aps::frame::ApsIndication;
 use crate::aps::frame::CommandFrame;
 use crate::aps::frame::Frame;
 use crate::aps::frame::command::Command;
@@ -884,8 +886,12 @@ impl<M: Mlme, D: DelayNs + Clone> ZigbeeDevice<M, D> {
         handler: &impl ClusterRequestHandler,
     ) -> Result<(), NetworkError> {
         let mut rx = [0u8; 256];
-        let indication = match self.apsme.poll_aps_frame(&self.nlme, &mut rx).await {
-            Ok(indication) => indication,
+        match self.apsme.poll_aps_frame(&self.nlme, &mut rx).await {
+            Ok(indication) => match indication {
+                Some(ApsIndication::Management(apsme_indication)) => todo!(),
+                Some(ApsIndication::Data(apsde_indication)) => return self.dispatch(apsde_indication, cfg, handler).await,
+                _ => return Ok(())
+            }
             // ambient traffic we cannot decode (foreign or pre-key frames caught
             // in the receive window) — normal, not a fault. Traced because a
             // frame that was meant for us and failed to decrypt looks exactly
@@ -896,7 +902,6 @@ impl<M: Mlme, D: DelayNs + Clone> ZigbeeDevice<M, D> {
             }
             Err(e) => return Err(e),
         };
-        self.dispatch(indication, cfg, handler).await
     }
 
     /// Passively receive and dispatch one inbound APS data frame (rx-on-when-
@@ -908,8 +913,14 @@ impl<M: Mlme, D: DelayNs + Clone> ZigbeeDevice<M, D> {
         handler: &impl ClusterRequestHandler,
     ) -> Result<(), NetworkError> {
         let mut rx = [0u8; 256];
-        let indication = match self.apsme.receive_aps_frame(&self.nlme, &mut rx).await {
-            Ok(indication) => indication,
+        match self.apsme.receive_aps_frame(&self.nlme, &mut rx).await {
+            Ok(indication) => {
+                match indication {
+                    Some(ApsIndication::Management(apsme_indication)) => todo!(),
+                    Some(ApsIndication::Data(apsde_indication)) => return self.dispatch(apsde_indication, cfg, handler).await,
+                    _ => return Ok(())
+                }
+            },
             // ambient traffic we cannot decode — normal, not a fault, but
             // traced: see `poll_and_dispatch`
             Err(e @ (NetworkError::ParseError | NetworkError::SecurityError(_))) => {
@@ -918,13 +929,13 @@ impl<M: Mlme, D: DelayNs + Clone> ZigbeeDevice<M, D> {
             }
             Err(e) => return Err(e),
         };
-        self.dispatch(indication, cfg, handler).await
+        
     }
 
     // answer one dispatched APSDE-DATA.indication, if any
     async fn dispatch(
         &self,
-        indication: Option<ApsdeSapIndication<'_>>,
+        indication: ApsdeSapIndication<'_>,
         cfg: &DeviceDescriptors<'_>,
         handler: &impl ClusterRequestHandler,
     ) -> Result<(), NetworkError> {
@@ -936,11 +947,6 @@ impl<M: Mlme, D: DelayNs + Clone> ZigbeeDevice<M, D> {
         // NLME-LEAVE.indication rather than as a dispatchable frame
         self.close_gate_on_leave_indication();
 
-        // non-dispatchable frame (NWK command handled by the NWK layer; an APS
-        // command is handled at its arrival point): wait for the next frame
-        let Some(indication) = indication else {
-            return Ok(());
-        };
         let Address::Network(src) = indication.src_address else {
             return Ok(());
         };
