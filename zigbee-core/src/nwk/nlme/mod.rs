@@ -894,7 +894,7 @@ where
 
     /// The IEEE address of a neighbor, once it has been learned from a
     /// received frame carrying the source IEEE address field.
-    fn neighbor_ieee_address(&self, network_address: ShortAddress) -> Option<IeeeAddress> {
+    pub fn neighbor_ieee_address(&self, network_address: ShortAddress) -> Option<IeeeAddress> {
         self.nib()
             .neighbor_table()
             .iter()

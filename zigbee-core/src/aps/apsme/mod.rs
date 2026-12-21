@@ -70,6 +70,8 @@ use crate::aps::APS_DUPLICATE_REJECTION_TABLE_SIZE;
 use crate::aps::APS_MAX_PENDING_ACKS;
 use crate::aps::APSC_ACK_WAIT_DURATION_MS;
 use crate::aps::APSC_MAX_FRAME_RETRIES;
+use crate::aps::frame::ApsEvent;
+use crate::aps::security::ApsmeIndication;
 use crate::nwk::nib::NetworkSecurityMaterialDescriptor;
 use crate::nwk::nib::Nib;
 use crate::nwk::nib::storage as nib_storage;
@@ -337,7 +339,13 @@ impl Apsme {
                 }
                 command
             };
-            self.handle_aps_command(aib::get_ref(), nlme.nib(), &command, from_trust_center);
+            let Some(src_ieee) = nlme.neighbor_ieee_address(ShortAddress(src_short))
+            else {
+                defmt_or_log::warn!("[APS] IEEE could not be parsed"); // TODO: check how to handle this event
+                return Ok(None)
+            };
+        
+            self.handle_aps_command(aib::get_ref(), nlme.nib(), &command, &src_ieee, from_trust_center);
             return Ok(None);
         }
 
@@ -415,7 +423,14 @@ impl Apsme {
     // marks it verified (4.4.9), each signaling BDB 10.2.5 commissioning.
     // a network key transported by the Trust Center becomes the alternate
     // key and its Switch-Key activates it (4.6.3.4.2)
-    fn handle_aps_command(&self, aib: &Aib, nib: &Nib, command: &Command, from_trust_center: bool) {
+    fn handle_aps_command(
+        &self,
+        aib: &Aib,
+        nib: &Nib,
+        command: &Command,
+        src_ieee: &IeeeAddress,
+        from_trust_center: bool
+    ) -> Option<ApsmeIndication>{
         let exchange_active = self.tc_exchange_active.load(Ordering::Acquire);
         match command {
             // outside an armed exchange a TC link key must not be honored: a
@@ -423,9 +438,11 @@ impl Apsme {
             // frame counters
             Command::TransportKey(TransportKey::TrustCenterLinkKey(_)) if !exchange_active => {
                 defmt_or_log::warn!("[APS] rx unsolicited TC link key (ignored)");
+                None
             }
             Command::ConfirmKey(_) if !exchange_active => {
                 defmt_or_log::warn!("[APS] rx unsolicited confirm key (ignored)");
+                None
             }
             Command::TransportKey(TransportKey::TrustCenterLinkKey(descriptor)) => {
                 defmt_or_log::debug!("[APS] rx TC link key");
@@ -444,7 +461,7 @@ impl Apsme {
             Command::TransportKey(TransportKey::StandardNetworkKey(descriptor)) => {
                 if descriptor.source_address != *aib.trust_center_address() {
                     defmt_or_log::warn!("[APS] rx network key from a foreign device (ignored)");
-                    return;
+                    return None;
                 }
                 defmt_or_log::info!(
                     "[APS] rx network key seq {} as alternate key",
@@ -457,15 +474,26 @@ impl Apsme {
                     "[APS] rx switch key seq {} from a foreign device (ignored)",
                     switch.sequence_number
                 );
+                None
             }
             Command::SwitchKey(switch) => switch_network_key(nib, switch.sequence_number),
-            Command::TransportKey(_) => defmt_or_log::trace!("[APS] rx transport key (ignored)"),
+            Command::TransportKey(_) => {
+                defmt_or_log::trace!("[APS] rx transport key (ignored)");
+                None
+            },
             // TODO: a Request-Key addressed to us (e.g. app link key) would be
             // answered here
-            Command::RequestKey(_) => defmt_or_log::trace!("[APS] rx request key (ignored)"),
-            Command::VerifyKey(_) => defmt_or_log::trace!("[APS] rx verify key (ignored)"),
+            Command::RequestKey(_) => {
+                defmt_or_log::trace!("[APS] rx request key (ignored)");
+                None
+            },
+            Command::VerifyKey(_) => {
+                defmt_or_log::trace!("[APS] rx verify key (ignored)");
+                None
+            },
             Command::Reserved(id) => {
                 defmt_or_log::trace!("[APS] rx reserved command {:#04x} (ignored)", id);
+                None
             }
         }
     }
