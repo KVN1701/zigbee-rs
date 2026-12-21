@@ -57,7 +57,7 @@ pub struct CommandFrame {
 
 #[derive(Debug)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub enum ApsEvent<'a> {
+pub enum ApsIndication<'a> {
     Data(ApsdeSapIndication<'a>),
     Management(ApsmeIndication)
 }

@@ -70,7 +70,7 @@ use crate::aps::APS_DUPLICATE_REJECTION_TABLE_SIZE;
 use crate::aps::APS_MAX_PENDING_ACKS;
 use crate::aps::APSC_ACK_WAIT_DURATION_MS;
 use crate::aps::APSC_MAX_FRAME_RETRIES;
-use crate::aps::frame::ApsEvent;
+use crate::aps::frame::ApsIndication;
 use crate::aps::security::ApsmeConfirmKeyIndication;
 use crate::aps::security::ApsmeIndication;
 use crate::aps::security::ApsmeRemoveDeviceIndication;
@@ -271,7 +271,7 @@ impl Apsme {
         &self,
         nlme: &Nlme<M, D>,
         buf: &'a mut [u8],
-    ) -> Result<Option<ApsdeSapIndication<'a>>, NetworkError> {
+    ) -> Result<Option<ApsIndication<'a>>, NetworkError> {
         let Some(nwk_data) = nlme.poll_nwk_frame(buf).await? else {
             return Ok(None);
         };
@@ -284,7 +284,7 @@ impl Apsme {
         &self,
         nlme: &Nlme<M, D>,
         buf: &'a mut [u8],
-    ) -> Result<Option<ApsdeSapIndication<'a>>, NetworkError> {
+    ) -> Result<Option<ApsIndication<'a>>, NetworkError> {
         let Some(nwk_data) = nlme.receive_nwk_frame(buf).await? else {
             return Ok(None);
         };
@@ -297,7 +297,7 @@ impl Apsme {
         &self,
         nlme: &Nlme<M, D>,
         mut nwk_data: crate::nwk::frame::DataFrame<'a>,
-    ) -> Result<Option<ApsEvent<'a>>, NetworkError> {
+    ) -> Result<Option<ApsIndication<'a>>, NetworkError> {
         let src_short = nwk_data.header.source.0;
         // the NWK destination, not our own address: the higher layer answers a
         // broadcast differently from a unicast (2.4.4.2.7)
@@ -393,7 +393,7 @@ impl Apsme {
         let src_endpoint =
             SrcEndpoint::new(header.source_endpoint.unwrap_or(0)).unwrap_or_default();
 
-        Ok(Some(ApsEvent::Data(ApsdeSapIndication {
+        Ok(Some(ApsIndication::Data(ApsdeSapIndication {
             dst_addr_mode: DstAddrMode::Network,
             dst_address: Address::Network(dst_short),
             dst_endpoint: header.destination_endpoint.unwrap_or(0),
