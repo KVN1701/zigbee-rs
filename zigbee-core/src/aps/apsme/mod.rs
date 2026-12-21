@@ -71,10 +71,16 @@ use crate::aps::APS_MAX_PENDING_ACKS;
 use crate::aps::APSC_ACK_WAIT_DURATION_MS;
 use crate::aps::APSC_MAX_FRAME_RETRIES;
 use crate::aps::frame::ApsEvent;
+use crate::aps::security::ApsmeConfirmKeyIndication;
 use crate::aps::security::ApsmeIndication;
+use crate::aps::security::ApsmeRemoveDeviceIndication;
+use crate::aps::security::ApsmeSwitchKeyIndication;
+use crate::aps::security::ApsmeTransportKeyIndication;
+use crate::aps::security::ApsmeUpdateDeviceIndication;
 use crate::nwk::nib::NetworkSecurityMaterialDescriptor;
 use crate::nwk::nib::Nib;
 use crate::nwk::nib::storage as nib_storage;
+use crate::nwk::nlme;
 use crate::nwk::nlme::NetworkError;
 use crate::nwk::nlme::Nlme;
 use crate::security::SecurityContext;
@@ -291,7 +297,7 @@ impl Apsme {
         &self,
         nlme: &Nlme<M, D>,
         mut nwk_data: crate::nwk::frame::DataFrame<'a>,
-    ) -> Result<Option<ApsdeSapIndication<'a>>, NetworkError> {
+    ) -> Result<Option<ApsEvent<'a>>, NetworkError> {
         let src_short = nwk_data.header.source.0;
         // the NWK destination, not our own address: the higher layer answers a
         // broadcast differently from a unicast (2.4.4.2.7)
@@ -333,7 +339,7 @@ impl Apsme {
                 // Switch-Key (4.4.6.1.3), so only that one is honored in the
                 // clear: any other carries no proof of origin, its addresses
                 // being plaintext the sender chose
-                if !matches!(command, Command::SwitchKey(_)) {
+                if !matches!(command, Command::SwitchKey(_) | Command::UpdateDevice(_)) {
                     defmt_or_log::warn!("[APS] rx unsecured APS command (ignored)");
                     return Ok(None);
                 }
@@ -345,7 +351,7 @@ impl Apsme {
                 return Ok(None)
             };
         
-            self.handle_aps_command(aib::get_ref(), nlme.nib(), &command, &src_ieee, from_trust_center);
+            self.handle_aps_command(aib::get_ref(), nlme.nib(), &command, &src_ieee, secured, from_trust_center);
             return Ok(None);
         }
 
@@ -387,7 +393,7 @@ impl Apsme {
         let src_endpoint =
             SrcEndpoint::new(header.source_endpoint.unwrap_or(0)).unwrap_or_default();
 
-        Ok(Some(ApsdeSapIndication {
+        Ok(Some(ApsEvent::Data(ApsdeSapIndication {
             dst_addr_mode: DstAddrMode::Network,
             dst_address: Address::Network(dst_short),
             dst_endpoint: header.destination_endpoint.unwrap_or(0),
@@ -401,7 +407,7 @@ impl Apsme {
             security_status,
             link_quality: 0,
             rx_time: 0,
-        }))
+        })))
     }
 
     // whether a frame received from `src` came from the Trust Center; the
@@ -429,6 +435,7 @@ impl Apsme {
         nib: &Nib,
         command: &Command,
         src_ieee: &IeeeAddress,
+        secured: bool,
         from_trust_center: bool
     ) -> Option<ApsmeIndication>{
         let exchange_active = self.tc_exchange_active.load(Ordering::Acquire);
@@ -448,6 +455,8 @@ impl Apsme {
                 defmt_or_log::debug!("[APS] rx TC link key");
                 let installed = self.install_unverified_tc_link_key(aib, descriptor);
                 self.tc_key_received.signal(installed);
+                // TODO: update Transport key handling
+                None
             }
             Command::ConfirmKey(confirm) => {
                 defmt_or_log::debug!("[APS] rx confirm key: status {:#04x}", confirm.status);
@@ -455,6 +464,7 @@ impl Apsme {
                     self.mark_tc_link_key_verified(aib);
                 }
                 self.tc_key_verified.signal(confirm.status);
+                Some(ApsmeIndication::ConfirmKey(ApsmeConfirmKeyIndication::new(confirm, src_ieee)))
             }
             // key transport (4.4.3): only the Trust Center may rotate the
             // network key (4.6.3.4.2)
@@ -468,6 +478,12 @@ impl Apsme {
                     descriptor.sequence_number
                 );
                 install_alternate_network_key(nib, descriptor);
+                Some(
+                    ApsmeIndication::TransportKey(
+                        ApsmeTransportKeyIndication::new(
+                            &TransportKey::StandardNetworkKey(*descriptor),
+                            src_ieee
+                )))
             }
             Command::SwitchKey(switch) if !from_trust_center => {
                 defmt_or_log::warn!(
@@ -476,7 +492,10 @@ impl Apsme {
                 );
                 None
             }
-            Command::SwitchKey(switch) => switch_network_key(nib, switch.sequence_number),
+            Command::SwitchKey(switch) => {
+                switch_network_key(nib, switch.sequence_number);
+                Some(ApsmeIndication::SwitchKey(ApsmeSwitchKeyIndication::new(switch, src_ieee)))
+            },
             Command::TransportKey(_) => {
                 defmt_or_log::trace!("[APS] rx transport key (ignored)");
                 None
@@ -494,6 +513,27 @@ impl Apsme {
             Command::Reserved(id) => {
                 defmt_or_log::trace!("[APS] rx reserved command {:#04x} (ignored)", id);
                 None
+            },
+            Command::UpdateDevice(update) => {
+                if !secured {
+                    let global = aib
+                    .device_key_pair_set()
+                    .iter()
+                    .any(|descriptor | 
+                        descriptor.device_address == update.device_address && matches!(descriptor.link_key_type, LinkKeyType::GlobalLinkKey));
+
+                    if !global {
+                        // Table 4-6 Only accept unsecured if Global Trust CenterLink Key is set
+                        return None;
+                    }
+                }
+                
+                // 4.4.3.2.2 - Issue an APSME-UPDATE-DEVICE.indication
+                Some(ApsmeIndication::UpdateDevice(ApsmeUpdateDeviceIndication::new(update, src_ieee)))
+            },
+            Command::RemoveDevice(remove) => {
+                // 4.4.4.2.2 - Issue an APSME-REMOVE-DEVICE.indication
+                Some(ApsmeIndication::RemoveDevice(ApsmeRemoveDeviceIndication::new(remove, src_ieee)))
             }
         }
     }
