@@ -10,6 +10,7 @@ use crate::aps::aib::KeyAttribute;
 use crate::aps::aib::LinkKeyType;
 use crate::aps::frame::command::TransportKeyType::StandardNetworkKey;
 use crate::aps::security::ApsmeIndication;
+use crate::aps::security::ApsmeRemoveDeviceIndication;
 use crate::aps::security::ApsmeRequest;
 use crate::aps::security::ApsmeTransportKeyRequest;
 use crate::aps::security::ApsmeUpdateDeviceIndication;
@@ -37,12 +38,30 @@ impl<M: Mlme, D: DelayNs + Clone> ZigbeeDevice<M, D> {
 
     fn handle_update_device_indication(&self, update: ApsmeUpdateDeviceIndication) -> Result<(), NetworkError> {
         match update.status {
-            DeviceStatus::SecuredRejoin => todo!(),
+            DeviceStatus::SecuredRejoin => {
+                // 4.6.3.3.1 Secure Rejoin
+                //
+                // The device has successfully rejoined using the active
+                // network key. No additional authorization or network key
+                // transport is required here.
+                //
+                // The APSME-UPDATE-DEVICE.indication only informs us about
+                // the status change.
+
+                defmt_or_log::trace!(
+                    "[APS] device secured rejoin: {:?}",
+                    update.device_address
+                );
+
+                Ok(())
+            },
             DeviceStatus::UnsecuredJoin => {
                 // 4.7.3.1 Allowing Devices to Join
                 // TODO: introduce Trust Center Policies
-                // allowJoins false
-                // useWhitelist true
+                // if allowJoins false
+                // ...
+                // if useWhitelist true
+                // ...
 
                 // Device has been authorized for admission
                 aib::get_ref().update_device_key_pair_set(|key_set| {
@@ -64,7 +83,7 @@ impl<M: Mlme, D: DelayNs + Clone> ZigbeeDevice<M, D> {
                             ]),
                             outgoing_frame_counter: 0,
                             incoming_frame_counter: 0,
-                            link_key_type: LinkKeyType::UniqueLinkKey
+                            link_key_type: LinkKeyType::GlobalLinkKey
                         });
                     };
                 });
@@ -87,11 +106,33 @@ impl<M: Mlme, D: DelayNs + Clone> ZigbeeDevice<M, D> {
                 };
                 Ok(())
             },
-            DeviceStatus::Left => todo!(),
-            DeviceStatus::TrustCenterRejoin => todo!(),
+            DeviceStatus::Left => {
+                // Device left the network.
+                // No action described in the specification
+                defmt_or_log::trace!("[ZDO] Device with address: {:?} left the network", update.device_address);
+                Ok(())
+            },
+            DeviceStatus::TrustCenterRejoin => {
+                // TODO:
+                // 1. Find the device in apsDeviceKeyPairSet.
+                //
+                // 2. Require:
+                //      link_key_type == LinkKeyType::UniqueLinkKey
+                //
+                // 3. Evaluate Trust Center Policies.
+                //
+                // 4. If authorized:
+                //      Send the active Network Key using
+                //      APSME-TRANSPORT-KEY.request,
+                //      protected by the device-specific Link Key.
+                //
+                // 5. If no suitable key exists or authorization fails:
+                //      Reject using APSME-REMOVE-DEVICE.request.
+                Ok(())
+            },
             DeviceStatus::Reserved(_) => {
                 defmt_or_log::trace!("[ZDO] device status reserved value (ignored)");
-                return Ok(());
+                Ok(())
             },
         }
     }
