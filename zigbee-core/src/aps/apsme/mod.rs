@@ -838,7 +838,7 @@ impl Apsme {
 // store a network key transported by the Trust Center as the alternate key,
 // leaving the active one in place until a Switch-Key arrives (4.6.3.4.2); all
 // frame counters of the replaced key start over
-fn install_alternate_network_key(nib: &Nib, descriptor: &StandardNetworkKeyDescriptor) {
+pub fn install_alternate_network_key(nib: &Nib, descriptor: &StandardNetworkKeyDescriptor) {
     let active = nib.active_key_seq_number();
     let material = NetworkSecurityMaterialDescriptor {
         key_seq_number: descriptor.sequence_number,

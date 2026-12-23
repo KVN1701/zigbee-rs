@@ -4,18 +4,26 @@ use embedded_hal_async::delay::DelayNs;
 use zigbee_mac::mlme::Mlme;
 use zigbee_types::ByteArray;
 
+use crate::apl::descriptors;
 use crate::aps::aib;
 use crate::aps::aib::DeviceKeyPairDescriptor;
 use crate::aps::aib::KeyAttribute;
+use crate::aps::aib::KeyAttribute::VerifiedKey;
 use crate::aps::aib::LinkKeyType;
-use crate::aps::frame::command::TransportKeyType::StandardNetworkKey;
+use crate::aps::apsme;
+use crate::aps::frame::command::StandardNetworkKeyDescriptor;
+use crate::aps::frame::command::TransportKey;
+use crate::aps::frame::command::VerifyKey;
 use crate::aps::security::ApsmeIndication;
 use crate::aps::security::ApsmeRemoveDeviceIndication;
 use crate::aps::security::ApsmeRequest;
+use crate::aps::security::ApsmeTransportKeyIndication;
 use crate::aps::security::ApsmeTransportKeyRequest;
 use crate::aps::security::ApsmeUpdateDeviceIndication;
+use crate::aps::security::ApsmeVerifyKeyRequest;
 use crate::nwk::nib;
 use crate::nwk::nib::DeviceType;
+use crate::nwk::nib::NetworkSecurityMaterialDescriptor;
 use crate::nwk::nib::relationship;
 use crate::nwk::nlme::NetworkError;
 use crate::nwk::nlme::management::NlmeLeaveRequest;
@@ -77,13 +85,8 @@ impl<M: Mlme, D: DelayNs + Clone> ZigbeeDevice<M, D> {
                         // create a new entry according to 4.7.3.1
                         let _ = key_set.push(DeviceKeyPairDescriptor {
                             device_address: update.device_address,
-                            key_attributes: KeyAttribute::UnverifiedKey,
-                            link_key: ByteArray([
-                                0x5a, 0x69, 0x67, 0x42,
-                                0x65, 0x65, 0x41, 0x6c,
-                                0x6c, 0x69, 0x61, 0x6e,
-                                0x63, 0x65, 0x30, 0x39,
-                            ]),
+                            key_attributes: KeyAttribute::ProvisionalKey,
+                            link_key: ByteArray(crate::security::TRUST_CENTER_LINK_KEY),
                             outgoing_frame_counter: 0,
                             incoming_frame_counter: 0,
                             link_key_type: LinkKeyType::GlobalLinkKey
@@ -100,8 +103,12 @@ impl<M: Mlme, D: DelayNs + Clone> ZigbeeDevice<M, D> {
                     self.issue_apsme_request(
                         ApsmeRequest::TransportKey(ApsmeTransportKeyRequest {
                             destination_address: update.device_address,
-                            standard_key_type: StandardNetworkKey,
-                            transport_key_data: descriptor.key,
+                            transport_key_data: TransportKey::StandardNetworkKey(StandardNetworkKeyDescriptor {
+                                key: descriptor.key,
+                                sequence_number: descriptor.key_seq_number,
+                                destination_address: update.device_address,
+                                source_address: update.src_address
+                            }),
                     }));
                 } else {
                     defmt_or_log::warn!("[ZDO] no active network security key found!");
@@ -158,5 +165,132 @@ impl<M: Mlme, D: DelayNs + Clone> ZigbeeDevice<M, D> {
             defmt_or_log::trace!("[ZDO] ignoring APSME-REMOVE-DEVICE.indication as target is neither this device nor one of its children")
         }
         Ok(())
+    }
+
+    fn handle_transport_key_indication(&self, transport: ApsmeTransportKeyIndication) -> Result<(), NetworkError> {
+        let aib = aib::get_ref();
+        let nib = self.nlme().nib();
+        let from_trust_center = *aib.trust_center_address() == transport.src_address;
+
+        match transport.transport_key_data {
+            TransportKey::StandardNetworkKey(descriptor) => {
+                if !from_trust_center {
+                    defmt_or_log::trace!("[ZDO] StandardNetworkKey not from Trust Center (ignored)");
+                    return Ok(());
+                }
+
+                if nib.security_material_set().is_empty() {
+                    defmt_or_log::warn!("[ZDO] Illegal StandardNetworkKey state. No key available");
+                    return Err(NetworkError::SecurityError(crate::security::SecurityError::InvalidKey));
+                }
+                
+                apsme::install_alternate_network_key(nib, &descriptor); 
+                Ok(())
+            },
+            TransportKey::TrustCenterLinkKey(descriptor) => {
+                let tc_address = *aib.trust_center_address();
+                let local_address = *nib.ieee_address();
+
+                if !from_trust_center {
+                    defmt_or_log::trace!(
+                        "[ZDO] TrustCenterLinkKey not from Trust Center (ignored)"
+                    );
+                    return Ok(());
+                }
+
+                if descriptor.destination_address != local_address {
+                    defmt_or_log::warn!(
+                        "[ZDO] TrustCenterLinkKey not addressed to this device"
+                    );
+                    return Ok(());
+                }
+
+                let old_entry = aib
+                    .device_key_pair_set()
+                    .iter()
+                    .find(|d| d.device_address == tc_address)
+                    .cloned();
+
+                let Some(old_entry) = old_entry else {
+                    defmt_or_log::error!("[ZDO] No existing Trust Center key pair found");
+                    return Ok(());
+                };
+
+                if old_entry.link_key == descriptor.key {
+                    defmt_or_log::warn!(
+                        "[ZDO] Received Trust Center Link Key is identical to existing key"
+                    );
+                    return Ok(());
+                }
+
+                aib.update_device_key_pair_set(|keypair_set| {
+                    if let Some(pair) = keypair_set
+                        .iter_mut()
+                        .find(|d| d.device_address == tc_address)
+                    {
+                        pair.key_attributes = KeyAttribute::UnverifiedKey;
+                        pair.link_key = descriptor.key;
+                        pair.outgoing_frame_counter = 0;
+                        pair.incoming_frame_counter = 0;
+                        pair.link_key_type = LinkKeyType::UniqueLinkKey;
+                    }
+                });
+
+                self.issue_apsme_request(
+                    ApsmeRequest::VerifyKey(
+                        ApsmeVerifyKeyRequest {
+                            destination_address: tc_address,
+                            standard_key_type: transport.transport_key_data.tag(),
+                        }
+                    )
+                );
+
+                Ok(())
+            },
+            TransportKey::ApplicationLinkKey(descriptor) => {
+                // 4.6.3.5.1
+                if !from_trust_center {
+                    defmt_or_log::trace!("[ZDO] ApplicationLinkKey not from Trust Center (ignored)");
+                    return Ok(());
+                }
+
+                let mut stored = true;
+                aib.update_device_key_pair_set(|keypair_set| {
+                    if let Some(pair) = keypair_set.iter_mut().find(|d| {
+                        d.device_address == descriptor.partner_address
+                    }) {
+                        // if key is the same keep Frame Counter
+                        if pair.link_key != descriptor.key {
+                            pair.link_key = descriptor.key;
+                            pair.incoming_frame_counter = 0;
+                            pair.incoming_frame_counter = 0;
+                        }
+                        pair.key_attributes = KeyAttribute::VerifiedKey;
+                        pair.link_key_type = LinkKeyType::UniqueLinkKey;
+                    }
+                    else {
+                        stored = keypair_set
+                            .push(DeviceKeyPairDescriptor {
+                                device_address: descriptor.partner_address,
+                                key_attributes: KeyAttribute::VerifiedKey,
+                                link_key: descriptor.key,
+                                outgoing_frame_counter: 0,
+                                incoming_frame_counter: 0,
+                                link_key_type: LinkKeyType::UniqueLinkKey
+                            }).is_ok();
+                    }
+                });
+                if !stored {
+                    defmt_or_log::warn!("[ZDO] key pair table full");
+                    return Err(NetworkError::SecurityError(crate::security::SecurityError::Unspecified));
+                }
+
+                Ok(())
+            },
+            TransportKey::Reserved(_) => {
+                defmt_or_log::trace!("[ZDO] reserved value for TransportKey (ignored)");
+                Ok(())
+            }
+        }   
     }
 }

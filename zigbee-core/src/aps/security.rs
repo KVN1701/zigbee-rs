@@ -22,7 +22,6 @@ use crate::aps::frame::command::RequestKey;
 use crate::aps::frame::command::RequestKeyType;
 use crate::aps::frame::command::SwitchKey;
 use crate::aps::frame::command::TransportKey;
-use crate::aps::frame::command::TransportKeyType;
 use crate::aps::frame::command::UpdateDevice;
 use crate::aps::frame::command::VerifyKey;
 
@@ -46,7 +45,7 @@ pub enum ApsmeRequest {
     RemoveDevice(ApsmeRemoveDeviceRequest),
     RequestKey(ApsmeRemoveDeviceRequest),
     SwitchKey(ApsmeSwitchKeyRequest),
-    VerifiedKey(ApsmeVerifyKeyRequest),
+    VerifyKey(ApsmeVerifyKeyRequest),
     ConfirmKey(ApsmeConfirmKeyRequest)
 }
 
@@ -55,8 +54,7 @@ pub enum ApsmeRequest {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct ApsmeTransportKeyRequest {
     pub destination_address: IeeeAddress,
-    pub standard_key_type: TransportKeyType,
-    pub transport_key_data: ByteArray<16>,
+    pub transport_key_data: TransportKey,
 }
 
 impl ApsmeTransportKeyRequest {
@@ -70,8 +68,7 @@ impl ApsmeTransportKeyRequest {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct ApsmeTransportKeyIndication {
     pub src_address: IeeeAddress,
-    pub standard_key_type: TransportKeyType,
-    pub transport_key_data: ByteArray<16>,
+    pub transport_key_data: TransportKey,
 }
 
 impl ApsmeTransportKeyIndication {
