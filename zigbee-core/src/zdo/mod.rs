@@ -12,6 +12,7 @@ use zigbee_mac::mlme::Mlme;
 use zigbee_types::IeeeAddress;
 use zigbee_types::ShortAddress;
 
+mod apsme_indication;
 mod binding;
 pub mod config;
 mod discovery;

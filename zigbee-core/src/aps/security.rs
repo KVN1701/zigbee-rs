@@ -38,6 +38,18 @@ pub enum ApsmeIndication {
     ConfirmKey(ApsmeConfirmKeyIndication)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum ApsmeRequest {
+    TransportKey(ApsmeTransportKeyRequest),
+    UpdateDevice(ApsmeUpdateDeviceRequest),
+    RemoveDevice(ApsmeRemoveDeviceRequest),
+    RequestKey(ApsmeRemoveDeviceRequest),
+    SwitchKey(ApsmeSwitchKeyRequest),
+    VerifiedKey(ApsmeVerifyKeyRequest),
+    ConfirmKey(ApsmeConfirmKeyRequest)
+}
+
 /// 4.4.2.1 - APSME-TRANSPORT-KEY.request
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]

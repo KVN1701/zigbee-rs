@@ -538,12 +538,16 @@ impl Apsme {
                 None
             },
             Command::UpdateDevice(update) => {
-                let Some(src_ieee) = src_ieee else {
-                    return None;
-                };
-                
-                // 4.4.3.2.2 - Issue an APSME-UPDATE-DEVICE.indication
-                Some(ApsmeIndication::UpdateDevice(ApsmeUpdateDeviceIndication::new(update, src_ieee)))
+                // 4.6.3.6.1 Indication is used to inform the trust center of a device's status change
+                if *aib.trust_center_address() == *nib.ieee_address() {
+                    let Some(src_ieee) = src_ieee else {
+                        return None;
+                    };
+                    
+                    // 4.4.3.2.2 - Issue an APSME-UPDATE-DEVICE.indication
+                    return Some(ApsmeIndication::UpdateDevice(ApsmeUpdateDeviceIndication::new(update, src_ieee)));
+                }
+                None
             },
             Command::RemoveDevice(remove) => {
                 let Some(src_ieee) = src_ieee else {
