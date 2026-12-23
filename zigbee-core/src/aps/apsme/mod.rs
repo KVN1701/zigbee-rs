@@ -550,11 +550,14 @@ impl Apsme {
                 None
             },
             Command::RemoveDevice(remove) => {
-                let Some(src_ieee) = src_ieee else {
-                    return None;
-                };
-                // 4.4.4.2.2 - Issue an APSME-REMOVE-DEVICE.indication
-                Some(ApsmeIndication::RemoveDevice(ApsmeRemoveDeviceIndication::new(remove, src_ieee)))
+                if from_trust_center {
+                    let Some(src_ieee) = src_ieee else {
+                        return None;
+                    };
+                    // 4.4.4.2.2 - Issue an APSME-REMOVE-DEVICE.indication
+                    return Some(ApsmeIndication::RemoveDevice(ApsmeRemoveDeviceIndication::new(remove, src_ieee)));
+                }
+                None
             }
         }
     }

@@ -15,7 +15,10 @@ use crate::aps::security::ApsmeRequest;
 use crate::aps::security::ApsmeTransportKeyRequest;
 use crate::aps::security::ApsmeUpdateDeviceIndication;
 use crate::nwk::nib;
+use crate::nwk::nib::DeviceType;
+use crate::nwk::nib::relationship;
 use crate::nwk::nlme::NetworkError;
+use crate::nwk::nlme::management::NlmeLeaveRequest;
 use crate::zdo::ZigbeeDevice;
 use crate::aps::frame::command::DeviceStatus;
 
@@ -135,5 +138,25 @@ impl<M: Mlme, D: DelayNs + Clone> ZigbeeDevice<M, D> {
                 Ok(())
             },
         }
+    }
+
+    // 4.6.3.6.2 Handles the APSME-REMOVE-DEVICE.indication
+    async fn handle_remove_device_indication(&self, remove: ApsmeRemoveDeviceIndication) -> Result<(), NetworkError> {
+        if remove.target_address == *self.nlme().nib().ieee_address() {
+            self.leave_network(false).await;
+        }
+        else if self.nlme().nib().neighbor_table().iter().any(|neighbor|
+            remove.target_address == neighbor.extended_address && neighbor.relationship == relationship::CHILD
+        ) {
+            self.nlme().leave(NlmeLeaveRequest {
+                device_address: Some(remove.target_address),
+                remove_children: false,
+                rejoin: false,
+            }).await;
+        }
+        else {
+            defmt_or_log::trace!("[ZDO] ignoring APSME-REMOVE-DEVICE.indication as target is neither this device nor one of its children")
+        }
+        Ok(())
     }
 }

@@ -141,7 +141,7 @@ impl ApsmeRemoveDeviceRequest {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct ApsmeRemoveDeviceIndication {
     pub src_address: IeeeAddress,
-    pub child_address: IeeeAddress
+    pub target_address: IeeeAddress
 }
 
 impl ApsmeRemoveDeviceIndication {
