@@ -332,12 +332,15 @@ impl<M: Mlme, D: DelayNs + Clone> ZigbeeDevice<M, D> {
             return Ok(());
         }
 
-        // 7. + 8. find the key and set key attributes to verified
+        // 7. + 8. + 9. find the key and set key attributes to verified
         aib.update_device_key_pair_set(|key_set| {
             key_set
                 .iter_mut()
                 .find(|d| d.device_address == tc_ieee)
-                .map(|d| d.key_attributes = KeyAttribute::VerifiedKey);
+                .map(|d| {
+                    d.key_attributes = KeyAttribute::VerifiedKey;
+                    d.incoming_frame_counter = 0;
+                });
         });
         
         Ok(())
