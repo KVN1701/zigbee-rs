@@ -3,6 +3,7 @@
 use embedded_hal_async::delay::DelayNs;
 use zigbee_mac::mlme::Mlme;
 use zigbee_types::ByteArray;
+use zigbee_types::IeeeAddress;
 
 use crate::apl::descriptors;
 use crate::aps::aib;
@@ -14,6 +15,7 @@ use crate::aps::apsme;
 use crate::aps::frame::command::StandardNetworkKeyDescriptor;
 use crate::aps::frame::command::TransportKey;
 use crate::aps::frame::command::VerifyKey;
+use crate::aps::security::ApsmeConfirmKeyIndication;
 use crate::aps::security::ApsmeIndication;
 use crate::aps::security::ApsmeRemoveDeviceIndication;
 use crate::aps::security::ApsmeRequest;
@@ -292,5 +294,52 @@ impl<M: Mlme, D: DelayNs + Clone> ZigbeeDevice<M, D> {
                 Ok(())
             }
         }   
+    }
+
+    fn handle_confirm_key_indication(&self, confirm: ApsmeConfirmKeyIndication) -> Result<(), NetworkError> {
+        let aib = aib::get_ref();
+        let nib = self.nlme().nib();
+        let tc_ieee = *aib.trust_center_address();
+        
+        // 4.4.8.2.3
+        // 2. local device is Trust Center => no further processing
+        if *nib.ieee_address() == tc_ieee {
+            defmt_or_log::trace!("[ZDO] confirm key; local device is trust center (ignored)");
+            return Ok(());
+        }
+
+        // 3. Status parameter not equal to 0x00 (Success) => no further processing
+        if confirm.status != 0x00 {
+            defmt_or_log::trace!("[ZDO] confirm key status not successful (ignored)");
+            return Ok(());
+        }
+        
+        // 4. StandardKeyType paramter is not equal to 0x04 (TC Link Key) => no further processing
+        if confirm.key_type != 0x04 {
+            defmt_or_log::trace!("[ZDO] confirm key type not TC Link Key (ignored)");
+            return Ok(());
+        }
+        
+        // 5. Distributed security network => no further processing
+        if tc_ieee == IeeeAddress(0xFFFFFFFFFFFFFFFF) {
+            defmt_or_log::trace!("[ZDO] confirm key; Distributed security network (ignored)");
+            return Ok(());
+        }
+
+        // 6. not from trust center
+        if tc_ieee != confirm.src_address {
+            defmt_or_log::trace!("[ZDO] confirm key not from trust center (ignored)");
+            return Ok(());
+        }
+
+        // 7. + 8. find the key and set key attributes to verified
+        aib.update_device_key_pair_set(|key_set| {
+            key_set
+                .iter_mut()
+                .find(|d| d.device_address == tc_ieee)
+                .map(|d| d.key_attributes = KeyAttribute::VerifiedKey);
+        });
+        
+        Ok(())
     }
 }
